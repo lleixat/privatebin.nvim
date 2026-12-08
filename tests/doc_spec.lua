@@ -1,16 +1,28 @@
 local doc_dir = vim.fn.getcwd() .. "/doc"
 local doc = doc_dir .. "/privatebin.txt"
 
+-- Run :helptags in a clean child Neovim: plenary swaps the global assert for
+-- luassert, which returns extra values and breaks the Lua :helptags of nightly
+local function helptags()
+    local res = vim.system(
+        { vim.v.progpath, "--clean", "--headless", "-c", "helptags " .. vim.fn.fnameescape(doc_dir), "-c", "qa!" },
+        { text = true }
+    ):wait()
+    return res.code, vim.trim(res.stderr .. res.stdout)
+end
+
 describe("vimdoc", function()
     local lines = vim.fn.readfile(doc)
 
     it("generates tags without error", function()
-        vim.cmd("helptags " .. vim.fn.fnameescape(doc_dir))
+        local code, output = helptags()
+        assert.equals("", output)
+        assert.equals(0, code)
         assert.equals(1, vim.fn.filereadable(doc_dir .. "/tags"))
     end)
 
     it("only links to existing tags", function()
-        vim.cmd("helptags " .. vim.fn.fnameescape(doc_dir))
+        assert.equals(0, (helptags()))
         local known = {}
         for _, tags in ipairs({ doc_dir .. "/tags", vim.env.VIMRUNTIME .. "/doc/tags" }) do
             for _, entry in ipairs(vim.fn.readfile(tags)) do
