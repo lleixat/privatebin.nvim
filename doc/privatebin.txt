@@ -1,0 +1,315 @@
+*privatebin.txt*        Share buffers and selections on PrivateBin
+
+==============================================================================
+CONTENTS                                                 *privatebin-contents*
+
+  1. Introduction ............................... |privatebin-introduction|
+  2. Requirements ............................... |privatebin-requirements|
+  3. Installation ............................... |privatebin-installation|
+  4. Usage ...................................... |privatebin-usage|
+     Mappings ................................... |privatebin-mappings|
+  5. Arguments .................................. |privatebin-arguments|
+  6. Result ..................................... |privatebin-result|
+  7. Hyperlinks ................................. |privatebin-hyperlinks|
+  8. Configuration .............................. |privatebin-config|
+  9. Highlights ................................. |privatebin-highlights|
+ 10. Lua API .................................... |privatebin-api|
+ 11. Health ..................................... |privatebin-health|
+ 12. Passwords .................................. |privatebin-passwords|
+
+==============================================================================
+1. INTRODUCTION                                      *privatebin-introduction*
+
+privatebin.nvim shares the current buffer or the visual selection on
+PrivateBin (https://privatebin.info), through the `privatebin` CLI
+(https://github.com/gearnode/privatebin).
+
+By default every paste uses the CLI global configuration
+(`~/.config/privatebin/config.json`): instance, expiration, burn after
+reading... The plugin only passes a flag when you override an option.
+
+==============================================================================
+2. REQUIREMENTS                                      *privatebin-requirements*
+
+- Neovim >= 0.10
+- The `privatebin` CLI in `$PATH`, configured (`privatebin init`)
+- Optional: nvim-notify as |vim.notify()|, for |privatebin-hyperlinks|
+
+==============================================================================
+3. INSTALLATION                                      *privatebin-installation*
+
+With lazy.nvim: >lua
+    {
+        "lleixat/privatebin.nvim",
+        lazy = false,
+        keys = {
+            { "<leader>pb", "<Plug>(PrivateBinShare)",
+              mode = { "n", "x" }, desc = "PrivateBin: share" },
+            { "<leader>pB", "<Plug>(PrivateBinShareInteractive)",
+              mode = { "n", "x" }, desc = "PrivateBin: share (options)" },
+        },
+        opts = {},
+    }
+<
+The plugin is cheap to load: `plugin/privatebin.lua` only defines the
+command and the highlight groups. Lazy-loading it on the command hides it
+from |:checkhealth| until it is first used.
+
+The plugin defines no keys: map the |privatebin-mappings|.
+
+==============================================================================
+4. USAGE                                                    *privatebin-usage*
+
+                                                                 *:PrivateBin*
+:[range]PrivateBin [args]
+        Share the whole buffer, or [range]. When [range] is the last visual
+        selection (|'<| and |'>|), the exact selection is shared: charwise,
+        linewise or blockwise. Without [args], the CLI configuration applies;
+        see |privatebin-arguments| to override it.
+
+                                                                *:PrivateBin!*
+:[range]PrivateBin! [args]
+        Same, but first pick the expiration, burn after reading, password
+        and formatter with |vim.ui.select()|. Each menu offers "keep" to
+        leave the value from [args], the presets or the configuration.
+
+Examples: >vim
+    :PrivateBin                      " whole buffer, CLI configuration
+    :'<,'>PrivateBin                 " visual selection
+    :PrivateBin 1week noburn         " overrides
+    :PrivateBin expire=10min burn password
+    :PrivateBin secret               " a preset from setup()
+    :PrivateBin secret expire=1hour  " a preset, then overrides
+    :PrivateBin expire=default       " back to the CLI value
+    :PrivateBin!                     " pick options in menus
+<
+                                                         *privatebin-mappings*
+                                                     *<Plug>(PrivateBinShare)*
+<Plug>(PrivateBinShare)
+        Normal mode: |:PrivateBin| on the buffer.
+        Visual mode: |:PrivateBin| on the selection.
+
+                                          *<Plug>(PrivateBinShareInteractive)*
+<Plug>(PrivateBinShareInteractive)
+        Same with |:PrivateBin!|: pick the options in menus first.
+
+Map them from your config: >lua
+    vim.keymap.set({ "n", "x" }, "<leader>pb", "<Plug>(PrivateBinShare)")
+<
+==============================================================================
+5. ARGUMENTS                                            *privatebin-arguments*
+
+Arguments are applied from left to right, after the configured `paste`
+options. They are completed with <Tab>.
+
+  Argument                         Effect ~
+  `expire=<v>` or `<v>`            `5min`, `10min`, `1hour`, `1day`, `1week`,
+                                   `1month`, `1year`, `never`
+  `burn`, `noburn`, `burn=<bool>`  Burn after reading
+  `password`, `nopassword`         Prompt for a password (hidden input)
+  `discussion`, `nodiscussion`     Open discussion
+  `formatter=<v>` or `<v>`         `auto`, `plaintext`, `markdown`,
+                                   `syntaxhighlighting`
+  `bin=<name>`                     Instance name from the CLI configuration;
+                                   escape spaces: `bin=My\ Instance`
+  `<preset>`                       Options from |privatebin-presets|
+
+Booleans accept `true`/`false`, `yes`/`no` and `on`/`off`.
+
+                                                          *privatebin-default*
+Any option set to `default` falls back to the CLI configuration, even when
+it is set in |privatebin-config| or in a preset: `formatter=default` drops
+the automatic formatter for this paste.
+
+                                                        *privatebin-formatter*
+PrivateBin has no language field. With `formatter = "auto"` (the default),
+the formatter is picked from the buffer 'filetype' through the `formatters`
+table: `markdown` for Markdown, `plaintext` for text or no filetype, and
+`syntaxhighlighting` for everything else (PrivateBin detects the language).
+
+                                                       *privatebin-discussion*
+PrivateBin refuses a paste that is both burn after reading and open to
+discussion. The plugin reports it before sending, taking burn after reading
+from the CLI configuration when it is not set: if the CLI enables it, use
+`noburn discussion` to open a discussion.
+
+                                                    *privatebin-instance*
+Without `bin`, the first instance of the CLI configuration is used: the CLI
+itself only falls back to an instance named "".
+
+==============================================================================
+6. RESULT                                                  *privatebin-result*
+
+Once the paste is created, its URL is:
+- copied to the `register` (`+` by default),
+- shown in a notification (|vim.notify()|),
+- opened with |vim.ui.open()|, or `open_cmd`.
+
+A burn-after-reading paste is not opened, since reading it would destroy
+it; set `open_when_burn` to open it anyway.
+
+==============================================================================
+7. HYPERLINKS                                          *privatebin-hyperlinks*
+
+When the environment allows it, the notification shows a short label
+instead of the URL, made a clickable link to the paste: >
+    󰌹 Work:48544c7103a6b5a1
+<
+It needs:
+- Neovim >= 0.10 (extmark `url`, see |nvim_buf_set_extmark()|),
+- nvim-notify as |vim.notify()|: the label is drawn by a per-notification
+  renderer that wraps the renderer configured in nvim-notify,
+- a terminal supporting OSC 8 hyperlinks (Windows Terminal, kitty, WezTerm,
+  iTerm2...). Under tmux, add to tmux.conf: >tmux
+    set -as terminal-features ",*:hyperlinks"
+<
+Otherwise the notification shows the full URL. The register always gets the
+full URL, and so does the nvim-notify history: `:Notifications` prints
+messages, which cannot carry a link on a label. Terminals that detect URLs,
+like Windows Terminal, still make it clickable.
+
+Neovim captures the mouse ('mouse'), so the terminal may not see a plain
+Ctrl+click on the link: in Windows Terminal, use Ctrl+Shift+click.
+
+Change the label with `hyperlink_label`, the icon with `hyperlink_icon`, or
+disable the feature with `hyperlink = false` (see |privatebin-config|).
+
+==============================================================================
+8. CONFIGURATION                                           *privatebin-config*
+
+                                                          *privatebin.setup()*
+Call `require("privatebin").setup()` with the options to change.
+Defaults: >lua
+    require("privatebin").setup({
+        cmd = "privatebin",
+        config_file = nil,
+        paste = {
+            bin = nil,
+            expire = nil,
+            burn = nil,
+            discussion = nil,
+            password = nil,
+            formatter = "auto",
+        },
+        formatters = {
+            [""] = "plaintext",
+            text = "plaintext",
+            markdown = "markdown",
+        },
+        presets = {},
+        copy = true,
+        register = "+",
+        notify = true,
+        open = true,
+        open_when_burn = false,
+        open_cmd = nil,
+        hyperlink = true,
+        hyperlink_label = function(bin, id, url)
+            return bin .. ":" .. id
+        end,
+        hyperlink_icon = "󰌹 ",
+    })
+<
+`cmd`                                                 *privatebin-config-cmd*
+        The privatebin CLI executable.
+
+`config_file`                                 *privatebin-config-config_file*
+        CLI configuration file, passed with `--config`. `nil`: the CLI
+        default, `~/.config/privatebin/config.json`.
+
+`paste`                                             *privatebin-config-paste*
+        Options of every paste. `nil` leaves the option to the CLI
+        configuration.
+        - `bin` (string): instance name.
+        - `expire` (string): see |privatebin-arguments|.
+        - `burn` (boolean): burn after reading.
+        - `discussion` (boolean): open discussion.
+        - `password` (boolean): `true` prompts for a password on every
+          paste.
+        - `formatter` (string|false): `"auto"` (|privatebin-formatter|),
+          `"plaintext"`, `"markdown"`, `"syntaxhighlighting"`, or `false`
+          for the CLI value.
+
+`formatters`                                   *privatebin-config-formatters*
+        'filetype' to formatter, used with `formatter = "auto"`. Unlisted
+        filetypes get `"syntaxhighlighting"`.
+
+`presets`                                                 *privatebin-presets*
+        Named sets of `paste` options, used as |:PrivateBin| arguments: >lua
+            presets = {
+                secret = { expire = "10min", burn = true, password = true },
+                share = { expire = "1week", burn = false },
+            }
+<
+`copy`, `register`                                   *privatebin-config-copy*
+        Copy the URL to `register`.
+
+`notify`                                           *privatebin-config-notify*
+        Show the URL in a notification.
+
+`open`, `open_when_burn`, `open_cmd`                 *privatebin-config-open*
+        Open the URL, also for burn-after-reading pastes with
+        `open_when_burn`. `open_cmd` is a command (string or list) the URL
+        is appended to; `nil` uses |vim.ui.open()|.
+
+`hyperlink`                                     *privatebin-config-hyperlink*
+        Show a linked label in nvim-notify notifications, see
+        |privatebin-hyperlinks|.
+
+`hyperlink_label`                         *privatebin-config-hyperlink_label*
+        `fun(bin, id, url): string` building the label. `bin` is the
+        instance name, or the host when the instance has no name.
+
+`hyperlink_icon`                           *privatebin-config-hyperlink_icon*
+        Text shown before the label: a Nerd Font glyph (nf-md-link_variant)
+        by default, `""` for none.
+
+==============================================================================
+9. HIGHLIGHTS                                          *privatebin-highlights*
+
+                                                              *PrivateBinLink*
+PrivateBinLink          The linked label. Links to `@markup.link.url`, the
+                        colorscheme style for URLs.
+
+                                                          *PrivateBinLinkIcon*
+PrivateBinLinkIcon      The icon before it. Links to `@markup.link.label`.
+
+Both are defined with `default = true` and again after each |ColorScheme|,
+so they can be overridden as usual: >lua
+    vim.api.nvim_set_hl(0, "PrivateBinLink", {
+        fg = "#61afef",
+        underline = true,
+    })
+<
+==============================================================================
+10. LUA API                                                   *privatebin-api*
+
+                                                          *privatebin.share()*
+require("privatebin").share({opts})
+        Create a paste. {opts} is an optional table:
+        - `buf` (integer): buffer, current one by default.
+        - `range` (integer[]): `{ line1, line2 }`, whole buffer when `nil`.
+        - `paste` (table): options on top of the configured ones, as in
+          |privatebin-config-paste|.
+        - `interactive` (boolean): pick options in menus, as |:PrivateBin!|.
+
+        Example: >lua
+            require("privatebin").share({
+                range = { 1, 10 },
+                paste = { expire = "1hour", burn = false },
+            })
+<
+==============================================================================
+11. HEALTH                                                 *privatebin-health*
+
+`:checkhealth privatebin` checks the Neovim version, shows the CLI version,
+its instances and its global expiration, burn after reading and formatter.
+
+==============================================================================
+12. PASSWORDS                                           *privatebin-passwords*
+
+The password is typed with |inputsecret()| and passed to the CLI with
+`--password`, so it is briefly visible in the process list. It is never
+stored.
+
+ vim:tw=78:ts=8:et:ft=help:norl:
